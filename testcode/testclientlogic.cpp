@@ -384,6 +384,21 @@ HRESULT CTestClientLogic::TestBehaviorAndFiltering(bool fBehaviorTest, NatBehavi
         
         if (fDropMessage == false)
         {
+            /* send to PP */
+            bool fIsFilteringProbe = fFilteringTest &&
+                                     addrDest.IsSameIP_and_Port(_addrServerPP);
+            /* send to AP or AA */
+            bool fIsMappingProbe = fBehaviorTest &&
+                                   !addrDest.IsSameIP_and_Port(_addrServerPP);
+
+            /* and response from AA or PA */
+            if ((fIsFilteringProbe || fIsMappingProbe) &&
+                !addrServerResponse.IsSameIP_and_Port(_addrServerPP))
+            {
+                ChkIfA(SUCCEEDED(_spClientLogic->ProcessResponse(spMsgResponse, _addrServerPP, _addrLocal)), E_UNEXPECTED);
+            }
+
+            /* and response from PP */
             ChkA(_spClientLogic->ProcessResponse(spMsgResponse, addrServerResponse, _addrLocal));
         }
     }

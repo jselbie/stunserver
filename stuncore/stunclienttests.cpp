@@ -228,17 +228,28 @@ void CBehaviorTest::PreRunCheck()
 
 bool CBehaviorTest::IsReadyToRun()
 {
-    // we can run if the CBasicBindingTest succeeded and we have an "other" address
-    bool fRet = ((_fCompleted==false) && _pResults->fBindingTestSuccess && _pResults->fHasOtherAddress && (_pResults->fBehaviorTestSuccess==false));
+    // Test II requires the alternate IP at the primary port
+    // Test III requires the alternate IP and port
+    bool fHasValidAP = !_pResults->addrAP.IsIPAddressZero() &&
+                       !_pResults->addrAP.IsSameIP(_pConfig->addrServer) && // address: A != P
+                       (_pResults->addrAP.GetPort() != 0) &&
+                       (_pResults->addrAP.GetPort() == _pConfig->addrServer.GetPort()); // port: P == P
+    bool fHasValidAA = !_pResults->addrAA.IsIPAddressZero() &&
+                        _pResults->addrAA.IsSameIP(_pResults->addrAP) && // address: A == A
+                       (_pResults->addrAA.GetPort() != 0) &&
+                       (_pResults->addrAA.GetPort() != _pResults->addrAP.GetPort()); // port: A != P
+    // we can run if the CBasicBindingTest succeeded and we have an valid "other" address
+    bool fRet = ((_fCompleted==false) && _pResults->fBindingTestSuccess &&
+        _pResults->fHasOtherAddress && fHasValidAP &&
+        (_pResults->fBehaviorTestSuccess==false));
 
     if (_fIsTest3)
     {
-        // check to see that test2 succeeded before allowing test3 to run
-        fRet = (fRet && (_pResults->addrMappingAP.IsIPAddressZero() == false));
+        // Test III is only valid after Test II and with a distinct alternate port
+        fRet = fRet && !_pResults->addrMappingAP.IsIPAddressZero() && fHasValidAA;
     }
 
     return fRet;
-
 }
 
 HRESULT CBehaviorTest::GetMessage(CRefCountedBuffer& spMsg, CSocketAddress* pAddrDest)
@@ -276,9 +287,30 @@ HRESULT CBehaviorTest::ProcessResponse(CRefCountedBuffer& spMsg, CSocketAddress&
     HRESULT hr = S_OK;
     CStunMessageReader reader;
     CSocketAddress addrMapped;
+    CSocketAddress addrExpected;
 
 
     Chk(BasicReaderValidation(spMsg, reader));
+
+    if (reader.GetMessageClass() != StunMsgClassSuccessResponse ||
+        reader.GetMessageType() != StunMsgTypeBinding)
+    {
+        Logging::LogMsg(LL_DEBUG, "Ignoring non-Binding success response in behavior test");
+        return E_FAIL;
+    }
+
+    // Test II requires response from alternate IP at the primary port
+    // Test III also requires from alternate IP and port
+    addrExpected = _fIsTest3 ? _pResults->addrAA : _pResults->addrAP;
+    if (!addrRemote.IsSameIP_and_Port(addrExpected))
+    {
+        char szExpected[100];
+        char szRemote[100];
+        addrExpected.ToStringBuffer(szExpected, sizeof(szExpected));
+        addrRemote.ToStringBuffer(szRemote, sizeof(szRemote));
+        Logging::LogMsg(LL_DEBUG, "Ignoring behavior response from unexpected source (expected %s, got %s)", szExpected, szRemote);
+        return E_FAIL;
+    }
 
     hr = reader.GetXorMappedAddress(&addrMapped);
     if (FAILED(hr))
@@ -288,7 +320,6 @@ HRESULT CBehaviorTest::ProcessResponse(CRefCountedBuffer& spMsg, CSocketAddress&
     Chk(hr); // again drop the message if we can't parse the binding response
 
     _fCompleted = true;
-
 
     if (_fIsTest3)
     {
@@ -343,8 +374,20 @@ CFilteringTest::CFilteringTest()
 
 bool CFilteringTest::IsReadyToRun()
 {
-    // we can run if the CBasicBindingTest succeeded and we have an "other" address
-    bool fRet = ((_fCompleted==false) && _pResults->fBindingTestSuccess && _pResults->fHasOtherAddress && (_pResults->fFilteringTestSuccess==false) && (_pResults->fGotTest2Response==false));
+    // Test II requires an alternate IP and port
+    // Test III also requires an alternate port
+    bool fHasValidAA = !_pResults->addrAA.IsIPAddressZero() &&
+                       !_pResults->addrAA.IsSameIP(_pConfig->addrServer) && // address: A != P
+                       (_pResults->addrAA.GetPort() != 0) &&
+                       (_pResults->addrAA.GetPort() != _pConfig->addrServer.GetPort()); // port: A != P
+    bool fHasValidPA = (_pResults->addrPA.GetPort() != 0) &&
+                       (_pResults->addrPA.GetPort() != _pConfig->addrServer.GetPort()); // port: A != P
+    bool fHasValidOtherAddresses = fHasValidAA && (!_fIsTest3 || fHasValidPA);
+
+    // we can run if the CBasicBindingTest succeeded and we have an valid "other" address
+    bool fRet = ((_fCompleted==false) && _pResults->fBindingTestSuccess &&
+        _pResults->fHasOtherAddress && fHasValidOtherAddresses &&
+        (_pResults->fFilteringTestSuccess==false) && (_pResults->fGotTest2Response==false));
 
     return fRet;
 }
@@ -387,12 +430,31 @@ HRESULT CFilteringTest::ProcessResponse(CRefCountedBuffer& spMsg, CSocketAddress
 {
     HRESULT hr = S_OK;
     CStunMessageReader reader;
+    CSocketAddress addrExpected;
 
 
+    // BasicReaderValidation will check the transactionID is correct
     Chk(BasicReaderValidation(spMsg, reader));
 
-    // BasicReaderValidation will check the transaction ID!
-    // we don't really care what's in the response other than if the transactionID is correct
+    if (reader.GetMessageClass() != StunMsgClassSuccessResponse ||
+        reader.GetMessageType() != StunMsgTypeBinding)
+    {
+        Logging::LogMsg(LL_DEBUG, "Ignoring non-Binding success response in filtering test");
+        return E_FAIL;
+    }
+
+    // Test II requires response from alternate IP and port
+    // Test III also requires from alternate port
+    addrExpected = _fIsTest3 ? _pResults->addrPA : _pResults->addrAA;
+    if (!addrRemote.IsSameIP_and_Port(addrExpected))
+    {
+        char szExpected[100];
+        char szRemote[100];
+        addrExpected.ToStringBuffer(szExpected, sizeof(szExpected));
+        addrRemote.ToStringBuffer(szRemote, sizeof(szRemote));
+        Logging::LogMsg(LL_DEBUG, "Ignoring filtering response from unexpected source (expected %s, got %s)", szExpected, szRemote);
+        return E_FAIL;
+    }
 
     _fCompleted = true;
 
