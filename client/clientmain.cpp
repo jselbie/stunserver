@@ -241,7 +241,7 @@ HRESULT CreateConfigFromCommandLine(ClientCmdLineArgs& args, StunClientLogicConf
         }
         else if (args.strMode == "filtering")
         {
-            config.fFilteringTest = true;
+            config.fFilteringTest = (fTCP == false); // impossible to to a filtering test in TCP
         }
         else
         {
